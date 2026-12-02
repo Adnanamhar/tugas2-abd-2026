@@ -1,35 +1,38 @@
 # Dokumen Arsitektur & Pitch Proposal Produk Data (Phase 1)
 
-**Mata Kuliah:** Analisis Big Data  
-**Target Check-in:** Pertemuan 10 (Diumumkan Pertemuan 8, repositori dibagikan Pertemuan 9)  
-**Nama Tim:** [Tuliskan Nama Tim]  
-**Topik / Judul Produk Data:** [Contoh: Dashboard Pemantauan Cuaca Ekstrem dan Kualitas Udara Indonesia]  
+**Mata Kuliah:** Analisis Big Data
+**Target Check-in:** Pertemuan 10 (Diumumkan Pertemuan 8, repositori dibagikan Pertemuan 9)
+**Nama Tim:** Mandiri — Adnan Amhar (202310370311001)
+**Topik / Judul Produk Data:** Dashboard Analitik Keterlambatan & Pembatalan Penerbangan US DOT 2015 (5,8 Juta Penerbangan)
 
 ---
 
 ## 1. Problem Statement & Sasaran Pengguna (The Pitch)
 
 ### 1.1 Latar Belakang Masalah
-*Jelaskan permasalahan nyata atau kebutuhan analisis yang ingin diselesaikan melalui dashboard analitik ini. Mengapa data besar ini perlu disajikan secara interaktif?*
+
+Industri penerbangan komersial mencatat jutaan jadwal operasional setiap tahun yang mencakup keterlambatan keberangkatan/kedatangan, pembatalan, pengalihan rute, hingga rincian penyebab delay (maskapai, cuaca, sistem lalu lintas udara, keamanan, dan efek berantai pesawat terlambat). Pada skala 5,8 juta baris, eksplorasi manual melalui spreadsheet tidak memungkinkan, sehingga diperlukan dashboard interaktif berkecepatan tinggi agar pola kemacetan bandara, performa maskapai, dan faktor musiman dapat dianalisis secara instan.
 
 ### 1.2 Target Pengguna (Target Audience)
-*Siapa pengguna utama produk data ini? (Misal: analis meteorologi BMKG, pemangku kebijakan bencana daerah, pelaku logistik maritim, atau masyarakat umum).*
+
+Manajer operasional maskapai dan bandara (pemantauan *On-Time Performance* dan kemacetan hub), analis transportasi dan perencana jadwal rute, serta pengguna umum yang ingin menilai keandalan maskapai dan jam terbang berisiko delay tinggi.
 
 ### 1.3 Nilai Tambah & Wawasan Utama
-*Wawasan atau keputusan apa yang bisa diambil oleh pengguna setelah berinteraksi dengan dashboard ini?*
+
+Pengguna dapat membandingkan performa ketepatan waktu (OTP) dan tingkat pembatalan antar maskapai, membedah akar penyebab keterlambatan (cuaca vs maskapai vs *late aircraft*), mengidentifikasi bulan/hari/jam keberangkatan paling rawan delay, serta memetakan kondisi delay pada 300+ bandara melalui peta spasial interaktif.
 
 ---
 
 ## 2. Sumber Dataset & Skala Data
 
-| Parameter | Keterangan |
-|-----------|------------|
-| **Nama Dataset** | [Nama Dataset, misal: BMKG Open Data / Satu Data Indonesia / E-Commerce] |
-| **Sumber Resmi** | [Tautan URL portal data] |
-| **Format Awal** | [CSV / Parquet / JSON API] |
-| **Ukuran Data** | [Minimal >500 MB atau >1 Juta Baris] |
-| **Dimensi Waktu / Temporal** | [Rentang tanggal data, misal: 2024–2026, frekuensi per menit/jam] |
-| **Fitur / Kolom Kunci** | [Sebutkan kolom-kolom analitik penting] |
+| Parameter                          | Keterangan                                                                                                                                                                                                                |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Nama Dataset**             | US DOT Flight Delays and Cancellations 2015                                                                                                                                                                               |
+| **Sumber Resmi**             | https://huggingface.co/datasets/hsanchezp/us-dot-flight-delays-2015 (U.S. Department of Transportation / BTS)                                                                                                             |
+| **Format Awal**              | Apache Parquet (`flights.parquet`, `airlines.parquet`, `airports.parquet`, `cancellation_codes.parquet`)                                                                                                          |
+| **Ukuran Data**              | 5.819.079 baris pada tabel fakta `flights.parquet` + 340 baris tabel dimensi (~144,16 MB terkompresi)                                                                                                                   |
+| **Dimensi Waktu / Temporal** | 1 Januari 2015 – 31 Desember 2015 (harian dan jam keberangkatan/kedatangan)                                                                                                                                              |
+| **Fitur / Kolom Kunci**      | `MONTH`, `DAY`, `DAY_OF_WEEK`, `AIRLINE`, `ORIGIN_AIRPORT`, `DESTINATION_AIRPORT`, `DEPARTURE_DELAY`, `ARRIVAL_DELAY`, `CANCELLED`, `CANCELLATION_REASON`, `DISTANCE`, serta 5 kolom komponen delay |
 
 ---
 
@@ -39,12 +42,11 @@ Gambarkan alur bagaimana data mengalir dari disk mentah hingga ke antarmuka peng
 
 ```mermaid
 flowchart TD
-    A[Dataset Mentah >1M Baris Parquet/CSV] --> B[DuckDB In-Process Analytics Engine]
-    B -->|Filter & Agregasi Cepat| C[Polars LazyFrame Transformation]
-    C -->|Hasil Ringkas Terstruktur| D[Streamlit Caching Layer @st.cache_data]
-    D --> E[Interactive UI Controls: Sidebar Widgets & Date Pickers]
-    E --> F[Plotly Express / Altair Charts]
-    F --> G[HuggingFace Spaces Live Web App]
+    A["1. Data Mentah Parquet (5,8 Juta Baris)"] -->|Unduh dan rapikan dengan Polars| B["2. Parquet Bersih Terurut Tanggal"]
+    B -->|Baca langsung dan agregasi SQL| C["3. DuckDB di src/queries.py"]
+    C -->|Hasil ringkas puluhan-ratusan baris| D["4. Polars (Moving Average & Deteksi Anomali)"]
+    D -->|Simpan hasil per filter| E["5. Cache Streamlit (@st.cache_data)"]
+    E --> F["6. Dashboard Interaktif (Streamlit + Plotly di HF Spaces)"]
 ```
 
 ---
@@ -52,36 +54,38 @@ flowchart TD
 ## 4. Rencana Pemrosesan Data & Strategi Caching
 
 ### 4.1 Peran DuckDB (SQL Engine)
-- Bagaimana data dibaca? (Contoh: pembacaan langsung direktori file Parquet berpartisi temporal).
-- Operasi analitik berat apa yang didelegasikan ke DuckDB? (Contoh: `SUMMARIZE`, window function running total, agregasi bulanan/wilayah).
+
+- Data dibaca langsung dari file Parquet (`flights_clean.parquet` beserta tabel dimensi `airlines.parquet`, `airports.parquet`, `cancellation_codes.parquet`) melalui `CREATE OR REPLACE VIEW` tanpa menyalin 5,8 juta baris ke memori Python.
+- Operasi berat yang didelegasikan ke DuckDB mencakup *star schema JOIN*, perhitungan KPI, agregasi tren harian/mingguan/bulanan, dekomposisi 5 penyebab delay, agregasi koordinat peta bandara, serta `LIMIT` sampel penerbangan dengan *predicate pushdown*, *column pruning*, dan filter berparameter (`?`) via `con.cursor()`.
 
 ### 4.2 Peran Polars (Transformasi Data)
-- Operasi apa yang dilakukan di Polars? (Contoh: pembuatan fitur lag, moving average, dekomposisi temporal, atau pivoting).
+
+- Pada tahap pra-pemrosesan (`src/prepare_data.py`), Polars lazy evaluation membentuk kolom `FLIGHT_DATE`, jam keberangkatan terjadwal, indikator *On-Time Performance*, serta mengurutkan data berdasarkan tanggal sebelum ditulis ke Parquet `zstd`.
+- Pada layer backend (`src/queries.py`), Polars menghitung *rolling moving average* 7 hari pada tren harian serta deteksi tanggal/bandara anomali menggunakan metode *Interquartile Range* (IQR).
 
 ### 4.3 Strategi Optimasi Memori & Caching Streamlit
-- Bagaimana mencegah aplikasi reload lambat saat pengguna mengubah filter? (Gunakan `@st.cache_data` pada fungsi kueri berat).
-- Batas memori cloud HuggingFace Spaces gratis adalah 16GB RAM; pastikan tidak menyimpan dataset mentah 1 juta baris langsung di memori Streamlit session state!
+
+- Koneksi DuckDB dan inisialisasi data dibungkus `@st.cache_resource`, sedangkan hasil kueri per kombinasi filter disimpan di `@st.cache_data(ttl="1h", max_entries=100)` disertai `st.form` di sidebar untuk mencegah rerun berlebih.
+- Karena batas RAM HuggingFace Spaces gratis adalah 16 GB, dashboard tidak pernah memuat 5,8 juta baris mentah ke memori Streamlit—seluruh kueri hanya mengembalikan ringkasan berukuran puluhan hingga maksimal ratusan baris.
 
 ---
 
 ## 5. Rencana Tampilan Dashboard (Wireframe & Fitur UI)
 
 1. **Header & Key Metrics KPI:**
-   - 4 Kartu metrik ringkasan (Total data, rata-rata, rekor ekstrem, tren persentase).
-2. **Filter Interaktif (Sidebar):**
-   - Pemilihan stasiun/wilayah, slider rentang tanggal, filter kategori.
-3. **Panel Visualisasi Utama:**
-   - **Tab 1 — Tren Temporal:** Line chart interaktif dengan range slider dan moving average.
-   - **Tab 2 — Analisis Distribusi & Anomali:** Box plot dan deteksi pencilan.
-   - **Tab 3 — Peta Wilayah / Spasial:** Choropleth map sebaran provinsi atau scatter map koordinat stasiun.
-   - **Tab 4 — Tabel Data Detail:** Tampilan cuplikan data terfilter dengan opsi download ringkasan CSV.
+   - 4 Kartu metrik ringkasan (`st.metric`): Total Penerbangan, Persentase *On-Time Performance* (OTP), Rata-rata Keterlambatan Kedatangan (menit), dan Tingkat Pembatalan (%).
+2. **Filter Interaktif (Sidebar dalam `st.form`):**
+   - Pilihan Bulan / rentang tanggal (2015), multiselect Maskapai, multiselect Negara Bagian / Bandara Asal, serta pilihan granularitas tren (*Harian / Mingguan / Bulanan*).
+3. **Panel Visualisasi Utama (`st.tabs`):**
+   - **Tab 1 — Tren Temporal & Pola Waktu:** Line chart interaktif rata-rata delay & volume penerbangan dengan *Moving Average 7 hari* dan *range slider*, serta heatmap hari vs jam keberangkatan.
+   - **Tab 2 — Performa Maskapai & Penyebab Delay:** Komparasi OTP dan rata-rata delay per maskapai, grafik komposisi 5 jenis penyebab delay, serta distribusi alasan pembatalan.
+   - **Tab 3 — Peta Spasial Bandara & Rute:** Peta sebaran bandara AS (`px.scatter_geo` menggunakan `LATITUDE`/`LONGITUDE`) dan Top-15 rute paling sering terlambat.
+   - **Tab 4 — Deteksi Anomali & Tabel Data Detail:** Daftar tanggal anomali delay (IQR Polars), cuplikan Top-500 penerbangan dengan delay terbesar, dan tombol unduh ringkasan CSV.
 
 ---
 
 ## 6. Pembagian Tugas & Tanggung Jawab Anggota Tim
 
-| Anggota Tim | Tanggung Jawab Utama di Phase 1 - 4 |
-|-------------|-------------------------------------|
-| Mahasiswa 1 | Desain arsitektur, data pipeline, dan integrasi Dockerfile |
-| Mahasiswa 2 | Penyusunan kueri analitik DuckDB dan optimasi partisi Parquet |
-| Mahasiswa 3 | Desain antarmuka Streamlit, visualisasi Plotly, dan deployment ke HF Spaces |
+| Anggota Tim                              | Tanggung Jawab Utama di Phase 1 - 4                                                                                                                                                                                                                   |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Adnan Amhar (202310370311001) — Mandiri | Menangani seluruh tahapan: desain arsitektur & data pipeline (`src/prepare_data.py`), penyusunan kueri analitik DuckDB/Polars (`src/queries.py`), serta antarmuka Streamlit, visualisasi Plotly, Dockerfile, dan deployment ke HuggingFace Spaces |
