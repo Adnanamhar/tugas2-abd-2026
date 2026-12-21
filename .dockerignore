@@ -1,0 +1,15 @@
+.git/
+.github/
+.venv/
+venv/
+.vscode/
+.ruff_cache/
+.pytest_cache/
+**/__pycache__/
+data/raw/
+data/processed/
+*.parquet
+*.csv
+*.zip
+tests/
+
