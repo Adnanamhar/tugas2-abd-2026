@@ -1,16 +1,27 @@
+# Dockerfile untuk menjalankan dashboard secara LOKAL dan membuktikan reprodusibilitas.
+# Deploy publik memakai Streamlit Community Cloud, yang TIDAK membaca file ini
+# (lihat docs/tutorial_deploy.md).
 FROM python:3.12-slim
 
-WORKDIR /app
-
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
+# Menjalankan container sebagai user non-root UID 1000
+RUN useradd -m -u 1000 user
+USER user
+ENV HOME=/home/user \
+    PATH=/home/user/.local/bin:$PATH \
+    PYTHONUNBUFFERED=1
+WORKDIR /home/user/app
+
+COPY --chown=user requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
+# Pre-install ekstensi httpfs DuckDB agar protokol hf:// siap saat startup container
+RUN python -c "import duckdb; duckdb.execute('INSTALL httpfs')"
+
+COPY --chown=user . .
 
 EXPOSE 8501
 
